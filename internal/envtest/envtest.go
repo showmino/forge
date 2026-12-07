@@ -389,6 +389,19 @@ func (r *Repo) Push(p string, content []byte, message string) string {
 	return r.push(p, content, message)
 }
 
+// List returns the names of the files directly in dir at the head, as
+// github.RepoFiles.List does.
+func (r *Repo) List(_ context.Context, dir string) ([]string, error) {
+	_, paths := r.files()
+	var names []string
+	for _, p := range paths {
+		if name, ok := strings.CutPrefix(p, dir+"/"); ok && !strings.Contains(name, "/") {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
 // files returns the head commit and a snapshot of its paths.
 func (r *Repo) files() (string, []string) {
 	r.mu.Lock()

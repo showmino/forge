@@ -25,6 +25,8 @@ type fakeExceptionGitHub struct {
 	pulls     map[string][]github.Pull
 	reviews   map[int][]github.Review
 	admins    map[string]bool
+	// failReviews makes reading that pull request's reviews fail.
+	failReviews int
 }
 
 func (f *fakeExceptionGitHub) ProposeFiles(ctx context.Context, owner, repo string, p github.Proposal) (string, error) {
@@ -56,6 +58,9 @@ func (f *fakeExceptionGitHub) PullsForCommit(_ context.Context, _, _, sha string
 func (f *fakeExceptionGitHub) PullReviews(_ context.Context, _, _ string, n int) ([]github.Review, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if n == f.failReviews {
+		return nil, errors.New("GitHub is down")
+	}
 	return f.reviews[n], nil
 }
 
@@ -200,8 +205,7 @@ func TestExceptionForAnApp(t *testing.T) {
 		t.Errorf("proposal %+v", p)
 	}
 
-	// Merged with another admin's approval, it holds, and the list shows it
-	// beside the infrastructure repos'.
+	// Merged with another admin's approval, it holds.
 	gh.mu.Lock()
 	gh.admins["fay"] = true
 	gh.mu.Unlock()
@@ -219,7 +223,45 @@ func TestExceptionForAnApp(t *testing.T) {
 		t.Fatalf("review waiver: %t %v", waived, err)
 	}
 
+	// Beside an infrastructure repo's, both are listed; one that cannot be
+	// checked now gets a problem and does not hide the other.
+	gh.merge(github.Review{User: "dee", State: "APPROVED", CommitID: "h7"})
+	if exs := e.exceptions(t); len(exs) != 2 || exs[0].GetService() != "services/infra-net" || exs[1].GetService() != "services/payments" || !exs[0].GetGranted() || !exs[1].GetGranted() {
+		t.Fatalf("both exceptions %v", exs)
+	}
+	gh.mu.Lock()
+	gh.failReviews = 7
+	gh.mu.Unlock()
+	if exs := e.exceptions(t); len(exs) != 2 || exs[0].GetGranted() || !strings.Contains(exs[0].GetProblem(), "could not be checked") || !exs[1].GetGranted() {
+		t.Fatalf("one failing %v", exs)
+	}
+	_, err = e.client.ListExceptions(ctx, as("cy", &forgev1.ListExceptionsRequest{Service: "services/infra-net"}))
+	wantCode(t, "the failing one alone", err, connect.CodeUnavailable, "GitHub is down")
+	gh.mu.Lock()
+	gh.failReviews = 0
+	gh.mu.Unlock()
+
+	// Revoking needs no protection: one outlives it otherwise. Without the
+	// rules file, the pull request removes the exception alone.
+	head, _, _ := gh.repo.Head(ctx)
+	if _, err := gh.repo.CommitFiles(ctx, head, "", map[string][]byte{repositories.Path("payments"): nil}, "Protection off"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gh.repo.Read(ctx, repositories.Path("payments"), ""); err == nil {
+		t.Fatal("the rules file is still there")
+	}
 	rv, err := e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"}))
+	if err != nil {
+		t.Fatalf("revoke without protection: %v", err)
+	}
+	if last := gh.proposals[len(gh.proposals)-1]; len(last.Remove) != 1 || len(last.Update) != 0 || strings.Contains(last.Body, "production runs") {
+		t.Errorf("revoke proposal without protection %+v", last)
+	}
+	_, err = e.client.RequestException(ctx, as("admin", &forgev1.RequestExceptionRequest{Service: "services/payments", Reason: "again"}))
+	wantCode(t, "ask without protection", err, connect.CodeFailedPrecondition, "an exception would change nothing")
+	gh.repo.Push(repositories.Path("payments"), data, "Protection back")
+
+	rv, err = e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"}))
 	if err != nil || !strings.Contains(rv.Msg.GetPullRequestUrl(), "/pull/forge/revoke-exception-payments-") {
 		t.Fatalf("revoke: %v %v", rv, err)
 	}

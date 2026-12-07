@@ -234,18 +234,26 @@ func newServiceGetCmd(f *Factory) *cobra.Command {
 					[]string{"infrastructure", how},
 					[]string{"target", i.GetTarget()},
 					[]string{"environments", strings.Join(i.GetEnvironments(), ", ")})
-				// The exception, when this API has them; a table only.
-				if format == output.Table {
-					if ex, err := f.exceptionOf(cmd, s.GetName()); err == nil {
-						line := "none: the person who starts a production run may not approve it"
-						for _, e := range ex.Msg.GetExceptions() {
-							line = "the team approves its own runs (granted by " + e.GetGrantedBy() + ")"
-							if !e.GetGranted() {
-								line = "asked, not in force: " + e.GetProblem()
-							}
-						}
-						rows = append(rows, []string{"exception", line})
+			}
+			// The exception, when this API has them; a table only. An
+			// infrastructure repo's also covers its production runs.
+			if format == output.Table && s.GetRepoUrl() != "" {
+				if ex, err := f.exceptionOf(cmd, s.GetName()); err == nil {
+					runs := s.GetInfrastructure() != nil && slices.Contains(s.GetInfrastructure().GetEnvironments(), "production")
+					line := "none: pull requests need an approving review by someone else of the team"
+					if runs {
+						line = "none: the person who starts a production run may not approve it"
 					}
+					for _, e := range ex.Msg.GetExceptions() {
+						line = "the team merges its own pull requests (granted by " + e.GetGrantedBy() + ")"
+						if runs {
+							line = "the team approves its own runs (granted by " + e.GetGrantedBy() + ")"
+						}
+						if !e.GetGranted() {
+							line = "asked, not in force: " + e.GetProblem()
+						}
+					}
+					rows = append(rows, []string{"exception", line})
 				}
 			}
 			if format == output.Table {
