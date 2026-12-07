@@ -727,7 +727,7 @@ spec:
           emptyDir: {sizeLimit: 256Mi}
       containers:
         - name: forge-web
-          image: "ghcr.io/showmino/forge-web:v0.1.35"
+          image: "ghcr.io/showmino/forge-web:v0.1.53"
           imagePullPolicy: IfNotPresent
           env:
             # The browser calls this address too, so it is the public one.

@@ -152,7 +152,10 @@ Run `make test lint` before every commit. Write the test first.
 - Templates live in a Git repo, versioned by tag.
 - The dashboard is a Next.js app from Forge's own `nextjs` template; it has
   no endpoints of its own. The `forge` chart runs it (`web.image.tag`), and
-  the chart's default moves with a forge release.
+  the chart's default moves with a forge release: before you tag one, set
+  `web.image.tag` in `deploy/platform/chart/values.yaml` to the newest
+  forge-web release and run `make platform-chart-golden`, in a pull request
+  of its own or with the release's change.
 - Telemetry off. Releases are GitHub Releases, cut by pushing a `vX.Y.Z` tag.
 
 ### Conventions
