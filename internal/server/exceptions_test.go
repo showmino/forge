@@ -130,7 +130,7 @@ func TestExceptionRequest(t *testing.T) {
 		!strings.Contains(string(p.Files[0].Content), "requestedBy: ana") || len(p.Update) != 1 ||
 		p.Update[0].Path != repositories.Path("infra-net") ||
 		!strings.Contains(string(p.Update[0].Content), "requiredApprovingReviewCount: 0") ||
-		!strings.Contains(p.Body, "admins") || !strings.Contains(p.Body, "waive approving reviews") {
+		!strings.Contains(p.Body, "admins") || !strings.Contains(p.Body, "no approving review") {
 		t.Errorf("proposal %+v", p)
 	}
 	// Forge itself never writes there: the request is a pull request only.
@@ -146,7 +146,9 @@ func TestExceptionRequest(t *testing.T) {
 	}{
 		{"ana", &forgev1.RequestExceptionRequest{Service: "services/infra-net"}, connect.CodeInvalidArgument, "reason is required"},
 		{"cy", &forgev1.RequestExceptionRequest{Service: "services/infra-net", Reason: "x"}, connect.CodePermissionDenied, ""},
-		{"ana", &forgev1.RequestExceptionRequest{Service: "services/infra-dev", Reason: "x"}, connect.CodeFailedPrecondition, "not an infrastructure repo with production"},
+		// infra-dev has no production runs and Forge does not protect its
+		// repository: an exception would change nothing.
+		{"ana", &forgev1.RequestExceptionRequest{Service: "services/infra-dev", Reason: "x"}, connect.CodeFailedPrecondition, "an exception would change nothing"},
 		{"ci", &forgev1.RequestExceptionRequest{Service: "services/infra-net", Reason: "x"}, connect.CodePermissionDenied, ""},
 	} {
 		_, err := e.client.RequestException(ctx, as(tc.token, tc.req))
@@ -165,6 +167,64 @@ func TestExceptionRequest(t *testing.T) {
 	if last := gh.proposals[len(gh.proposals)-1]; len(last.Remove) != 1 || last.Remove[0] != "exceptions/infra-net.yaml" ||
 		len(last.Files) != 0 || len(last.Update) != 1 || last.Update[0].Path != repositories.Path("infra-net") ||
 		!strings.Contains(string(last.Update[0].Content), "requiredApprovingReviewCount: 1") {
+		t.Errorf("revoke proposal %+v", last)
+	}
+}
+
+// An app's team of one asks for an exception too: it has no production runs
+// to approve, but its repository's rule asks for a second person's review,
+// which the exception waives.
+func TestExceptionForAnApp(t *testing.T) {
+	t.Parallel()
+	e, gh := newExceptionEnv(t)
+	ctx := context.Background()
+	data, err := repositoryConfig(t).Rules("payments", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.repo.Push(repositories.Path("payments"), data, "Create repository rules")
+
+	resp, err := e.client.RequestException(ctx, as("admin", &forgev1.RequestExceptionRequest{Service: "services/payments", Reason: "I am the only one on the team"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Msg.GetPullRequestUrl(), "/pull/forge/exception-payments-") || len(gh.proposals) != 1 {
+		t.Fatalf("request: %v %v", resp.Msg, gh.proposals)
+	}
+	p := gh.proposals[0]
+	if len(p.Files) != 1 || p.Files[0].Path != "exceptions/payments.yaml" || !strings.Contains(string(p.Files[0].Content), "team: billing") ||
+		len(p.Update) != 1 || p.Update[0].Path != repositories.Path("payments") ||
+		!strings.Contains(string(p.Update[0].Content), "requiredApprovingReviewCount: 0") ||
+		p.Title != "Exception: team billing merges its own pull requests in payments" ||
+		strings.Contains(p.Body, "production runs") || !strings.Contains(p.Body, "approving review") {
+		t.Errorf("proposal %+v", p)
+	}
+
+	// Merged with another admin's approval, it holds, and the list shows it
+	// beside the infrastructure repos'.
+	gh.mu.Lock()
+	gh.admins["fay"] = true
+	gh.mu.Unlock()
+	merged := strings.NewReplacer("infra-net", "payments", "team: platform", "team: billing", "requestedBy: ana", "requestedBy: dee").Replace(string(exceptionYAML("platform")))
+	sha := gh.repo.Push("exceptions/payments.yaml", []byte(merged), "Merge pull request #8")
+	gh.mu.Lock()
+	gh.pulls[sha] = []github.Pull{{Number: 8, HTMLURL: "https://github.com/showmino/forge-deploys/pull/8", Merged: time.Now(), Base: "main", HeadSHA: "h8", MergeCommit: sha}}
+	gh.reviews[8] = []github.Review{{User: "fay", State: "APPROVED", CommitID: "h8"}}
+	gh.mu.Unlock()
+	exs := e.exceptions(t)
+	if len(exs) != 1 || exs[0].GetService() != "services/payments" || !exs[0].GetGranted() || exs[0].GetGrantedBy() != "fay" {
+		t.Fatalf("exceptions %v", exs)
+	}
+	if waived, err := e.approvals.ExceptionGranted(ctx, "payments"); err != nil || !waived {
+		t.Fatalf("review waiver: %t %v", waived, err)
+	}
+
+	rv, err := e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"}))
+	if err != nil || !strings.Contains(rv.Msg.GetPullRequestUrl(), "/pull/forge/revoke-exception-payments-") {
+		t.Fatalf("revoke: %v %v", rv, err)
+	}
+	if last := gh.proposals[len(gh.proposals)-1]; strings.Contains(last.Body, "production runs") || !strings.Contains(last.Body, "approving review") ||
+		len(last.Update) != 1 || !strings.Contains(string(last.Update[0].Content), "requiredApprovingReviewCount: 1") {
 		t.Errorf("revoke proposal %+v", last)
 	}
 }

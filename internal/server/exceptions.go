@@ -219,8 +219,19 @@ func (a *Approvals) repositoryReviewRules(ctx context.Context, svc *forgev1.Serv
 	return []github.File{{Path: path, Content: data}}, nil
 }
 
+// runsNeedApproval says whether svc's production runs wait for an approval
+// in Forge, which its exception then lets its team give itself: an
+// infrastructure repo with production. Any other service's exception only
+// waives its repository's approving review.
+func runsNeedApproval(svc *forgev1.Service) bool {
+	i := svc.GetInfrastructure()
+	return i != nil && slices.Contains(i.GetEnvironments(), infrastructure.Production)
+}
+
 // exceptionService checks the caller may ask for or revoke the exception of
-// name and returns its service, an infrastructure repo with production.
+// name and returns its service: an infrastructure repo with production, or
+// any service whose repository Forge protects (its rules are in the deploy
+// repo), whose required review the exception waives.
 func (a *Approvals) exceptionService(ctx context.Context, name string) (*forgev1.Service, error) {
 	if err := a.exceptionsReady(); err != nil {
 		return nil, err
@@ -237,8 +248,15 @@ func (a *Approvals) exceptionService(ctx context.Context, name string) (*forgev1
 	if err != nil {
 		return nil, err
 	}
-	if i := svc.GetInfrastructure(); i == nil || !slices.Contains(i.GetEnvironments(), infrastructure.Production) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is not an infrastructure repo with production: there is nothing to approve", name))
+	if runsNeedApproval(svc) {
+		return svc, nil
+	}
+	_, err = a.o.Exceptions.Repo.Read(ctx, repositories.Path(sid), "")
+	if errors.Is(err, github.ErrNotFound) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s has no production runs to approve and Forge does not protect its repository: an exception would change nothing", name))
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("read %s in the deploy repo: %w", repositories.Path(sid), err))
 	}
 	return svc, nil
 }
@@ -250,7 +268,7 @@ func (a *Approvals) RequestException(ctx context.Context, req *connect.Request[f
 	}
 	reason := strings.TrimSpace(req.Msg.GetReason())
 	if reason == "" {
-		return nil, invalid("reason is required: say why the team needs to approve its own runs")
+		return nil, invalid("reason is required: say why the team has nobody else to approve")
 	}
 	sid := strings.TrimPrefix(svc.GetName(), servicePrefix)
 	p, _ := PrincipalFrom(ctx)
@@ -267,17 +285,24 @@ func (a *Approvals) RequestException(ctx context.Context, req *connect.Request[f
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("prepare the repository review waiver: %w", err))
 	}
+	title := fmt.Sprintf("Exception: team %s approves its own production runs of %s", svc.GetOwnerTeam(), sid)
+	ask := fmt.Sprintf("%s asks that team **%s** may approve its own production runs of **%s**, which Forge otherwise refuses "+
+		"(the person who started a run may not approve it), and merge its own pull requests there.", f.RequestedBy, svc.GetOwnerTeam(), sid)
+	if !runsNeedApproval(svc) {
+		title = fmt.Sprintf("Exception: team %s merges its own pull requests in %s", svc.GetOwnerTeam(), sid)
+		ask = fmt.Sprintf("%s asks that team **%s** may merge its own pull requests in **%s**, whose rules otherwise require "+
+			"an approving review by someone else of the team (GitHub never lets a pull request's author approve it).", f.RequestedBy, svc.GetOwnerTeam(), sid)
+	}
 	url, err := e.GitHub.ProposeFiles(ctx, e.Owner, e.Name, github.Proposal{
 		Branch:  fmt.Sprintf("forge/exception-%s-%d", sid, f.RequestedAt.Unix()),
 		Fresh:   true,
-		Title:   fmt.Sprintf("Exception: team %s approves its own production runs of %s", svc.GetOwnerTeam(), sid),
+		Title:   title,
 		Message: fmt.Sprintf("exception for %s, asked by %s\n\n%s", sid, f.RequestedBy, reason),
-		Body: fmt.Sprintf("%s asks that team **%s** may approve its own production runs of **%s**, which Forge otherwise refuses "+
-			"(the person who started a run may not approve it).\n\n> %s\n\nMerge this only if the team has nobody else who could approve. "+
+		Body: fmt.Sprintf("%s\n\n> %s\n\nMerge this only if the team has nobody else who could approve. "+
 			"It holds once **squash-merged** with an approval of its last commit by a member of %s other than %s (Forge checks on GitHub); "+
-			"while it holds, pull requests to this service still require a pull request and required checks, but waive approving reviews. "+
+			"while it holds, changes to this service's `main` still need a pull request and its required checks, but no approving review. "+
 			"Revoke it with `forge approval exception revoke %s`.",
-			f.RequestedBy, svc.GetOwnerTeam(), sid, reason, strings.Join(e.AdminTeams, " or "), f.RequestedBy, sid),
+			ask, reason, strings.Join(e.AdminTeams, " or "), f.RequestedBy, sid),
 		Files:  []github.File{{Path: exceptionPath(sid), Content: data}},
 		Update: reviewRules,
 	})
@@ -311,12 +336,16 @@ func (a *Approvals) RevokeException(ctx context.Context, req *connect.Request[fo
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("prepare repository review requirements: %w", err))
 	}
+	ends := "its team may no longer approve its own production runs, and its pull requests need an approving review again"
+	if !runsNeedApproval(svc) {
+		ends = "its pull requests need an approving review by someone else of its team again"
+	}
 	url, err := e.GitHub.ProposeFiles(ctx, e.Owner, e.Name, github.Proposal{
 		Branch:  fmt.Sprintf("forge/revoke-exception-%s-%d", sid, a.o.Now().Unix()),
 		Fresh:   true,
 		Title:   fmt.Sprintf("Revoke the exception of %s", sid),
 		Message: fmt.Sprintf("revoke the exception of %s, asked by %s\n\n%s", sid, by, reason),
-		Body:    fmt.Sprintf("%s asks to remove the exception of **%s**: once merged, its team may no longer approve its own production runs and its PR review requirements are restored.\n\n> %s", by, sid, reason),
+		Body:    fmt.Sprintf("%s asks to remove the exception of **%s**: once merged, %s.\n\n> %s", by, sid, ends, reason),
 		Remove:  []string{exceptionPath(sid)},
 		Update:  reviewRules,
 	})
@@ -345,8 +374,9 @@ func (a *Approvals) ListExceptions(ctx context.Context, req *connect.Request[for
 		}
 		ids = []string{id}
 	} else {
+		// Every service may have one, not only the infrastructure repos.
 		var err error
-		if ids, err = a.o.Catalog.infrastructureIDs(ctx); err != nil {
+		if ids, err = a.o.Catalog.ids(ctx); err != nil {
 			return nil, err
 		}
 	}

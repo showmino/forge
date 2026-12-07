@@ -85,8 +85,9 @@ type ApprovalServiceClient interface {
 	// It returns the commit to deploy. Only a CI token from the shared
 	// workflow may call it, once.
 	ClaimApproval(context.Context, *connect.Request[v1.ClaimApprovalRequest]) (*connect.Response[v1.ClaimApprovalResponse], error)
-	// RequestException asks the platform team to let an infrastructure repo's
-	// team approve its own production runs, for a team of one: it opens a pull
+	// RequestException asks the platform team to let a service's team of one
+	// merge its own pull requests (no approving review) and, for an
+	// infrastructure repo, approve its own production runs: it opens a pull
 	// request in the deploy repo adding exceptions/{service}.yaml. The
 	// exception holds only once that pull request is merged with an approval
 	// by a member of an admin team; Forge checks that on GitHub.
@@ -250,8 +251,9 @@ type ApprovalServiceHandler interface {
 	// It returns the commit to deploy. Only a CI token from the shared
 	// workflow may call it, once.
 	ClaimApproval(context.Context, *connect.Request[v1.ClaimApprovalRequest]) (*connect.Response[v1.ClaimApprovalResponse], error)
-	// RequestException asks the platform team to let an infrastructure repo's
-	// team approve its own production runs, for a team of one: it opens a pull
+	// RequestException asks the platform team to let a service's team of one
+	// merge its own pull requests (no approving review) and, for an
+	// infrastructure repo, approve its own production runs: it opens a pull
 	// request in the deploy repo adding exceptions/{service}.yaml. The
 	// exception holds only once that pull request is merged with an approval
 	// by a member of an admin team; Forge checks that on GitHub.

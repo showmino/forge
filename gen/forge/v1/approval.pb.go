@@ -84,8 +84,8 @@ func (Approval_State) EnumDescriptor() ([]byte, []int) {
 	return file_forge_v1_approval_proto_rawDescGZIP(), []int{7, 0}
 }
 
-// Exception lets the team of an infrastructure repo approve its own
-// production runs.
+// Exception lets a service's team merge its own pull requests and, for an
+// infrastructure repo, approve its own production runs.
 type Exception struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "services/{service}".

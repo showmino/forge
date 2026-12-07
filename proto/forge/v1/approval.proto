@@ -36,8 +36,9 @@ service ApprovalService {
   // workflow may call it, once.
   rpc ClaimApproval(ClaimApprovalRequest) returns (ClaimApprovalResponse) {}
 
-  // RequestException asks the platform team to let an infrastructure repo's
-  // team approve its own production runs, for a team of one: it opens a pull
+  // RequestException asks the platform team to let a service's team of one
+  // merge its own pull requests (no approving review) and, for an
+  // infrastructure repo, approve its own production runs: it opens a pull
   // request in the deploy repo adding exceptions/{service}.yaml. The
   // exception holds only once that pull request is merged with an approval
   // by a member of an admin team; Forge checks that on GitHub.
@@ -51,8 +52,8 @@ service ApprovalService {
   }
 }
 
-// Exception lets the team of an infrastructure repo approve its own
-// production runs.
+// Exception lets a service's team merge its own pull requests and, for an
+// infrastructure repo, approve its own production runs.
 message Exception {
   // "services/{service}".
   string service = 1;

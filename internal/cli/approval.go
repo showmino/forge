@@ -27,12 +27,14 @@ approve it, unless the platform team gave the repo an exception.`
 }
 
 func newApprovalExceptionCmd(f *Factory) *cobra.Command {
-	cmd := group("exception", "Let a team of one approve its own production runs", "exceptions")
+	cmd := group("exception", "Let a team of one merge its own pull requests and approve its own runs", "exceptions")
 	cmd.Long = `A team with one member cannot get a second approver. The platform team can
-let such a team approve its own production runs of one infrastructure repo:
-'forge approval exception request' opens a pull request in the deploy repo,
-and the exception holds once it is merged with an approval by a member of an
-admin team (Forge checks that on GitHub, not just the file).`
+give one service of such a team an exception: its pull requests to main no
+longer need an approving review (GitHub never lets an author approve their
+own), and for an infrastructure repo the team may also approve its own
+production runs. 'forge approval exception request' opens a pull request in
+the deploy repo, and the exception holds once it is merged with an approval
+by a member of an admin team (Forge checks that on GitHub, not just the file).`
 	cmd.AddCommand(newExceptionRequestCmd(f, true), newExceptionRequestCmd(f, false), newExceptionListCmd(f))
 	return cmd
 }
@@ -55,7 +57,7 @@ func newExceptionRequestCmd(f *Factory, request bool) *cobra.Command {
 				return err
 			}
 			if request && strings.TrimSpace(reason) == "" {
-				return exitcode.Usagef("--reason is required: say why the team needs to approve its own runs")
+				return exitcode.Usagef("--reason is required: say why the team has nobody else to approve")
 			}
 			svc := "services/" + strings.TrimPrefix(args[0], "services/")
 			ctx, cancel := f.withTimeout(cmd.Context())
