@@ -250,8 +250,7 @@ func TestExceptionForAnApp(t *testing.T) {
 	if _, err := gh.repo.Read(ctx, repositories.Path("payments"), ""); err == nil {
 		t.Fatal("the rules file is still there")
 	}
-	rv, err := e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"}))
-	if err != nil {
+	if _, err := e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"})); err != nil {
 		t.Fatalf("revoke without protection: %v", err)
 	}
 	if last := gh.proposals[len(gh.proposals)-1]; len(last.Remove) != 1 || len(last.Update) != 0 || strings.Contains(last.Body, "production runs") {
@@ -261,7 +260,7 @@ func TestExceptionForAnApp(t *testing.T) {
 	wantCode(t, "ask without protection", err, connect.CodeFailedPrecondition, "an exception would change nothing")
 	gh.repo.Push(repositories.Path("payments"), data, "Protection back")
 
-	rv, err = e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"}))
+	rv, err := e.client.RevokeException(ctx, as("admin", &forgev1.RevokeExceptionRequest{Service: "services/payments", Reason: "Bo joined"}))
 	if err != nil || !strings.Contains(rv.Msg.GetPullRequestUrl(), "/pull/forge/revoke-exception-payments-") {
 		t.Fatalf("revoke: %v %v", rv, err)
 	}
