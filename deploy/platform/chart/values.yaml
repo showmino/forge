@@ -100,9 +100,11 @@ web:
   # https://host, no path. Each becomes a Dex redirect URI
   # (<origin>/auth/callback), an allowed origin of Dex and of the API.
   origins: []
+  # The newest forge-web release when this chart was released: it moves
+  # before each forge release (AGENTS.md).
   image:
     repository: ghcr.io/showmino/forge-web
-    tag: v0.1.35
+    tag: v0.1.53
   replicas: 1
   resources:
     requests: {cpu: 10m, memory: 96Mi}
