@@ -197,3 +197,28 @@ func TestHistoryPages(t *testing.T) {
 		t.Errorf("History(150) = %d commits, pages %v, %v", len(hist), pages, err)
 	}
 }
+
+// List reads a folder in one call: its files only, sorted; a missing folder
+// has none.
+func TestRepoFilesList(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/showmino/forge-deploys/contents/exceptions" && r.URL.Query().Get("ref") == "main":
+			_ = json.NewEncoder(w).Encode([]map[string]string{
+				{"name": "web.yaml", "type": "file"}, {"name": "old", "type": "dir"}, {"name": "api.yaml", "type": "file"},
+			})
+		default:
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	r := &RepoFiles{Client: &Client{BaseURL: srv.URL}, Owner: "showmino", Name: "forge-deploys", Branch: "main"}
+	names, err := r.List(context.Background(), "exceptions")
+	if err != nil || strings.Join(names, ",") != "api.yaml,web.yaml" {
+		t.Errorf("List = %v, %v", names, err)
+	}
+	if names, err := r.List(context.Background(), "nothing"); err != nil || len(names) != 0 {
+		t.Errorf("List of a missing folder = %v, %v", names, err)
+	}
+}

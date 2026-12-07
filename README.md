@@ -608,7 +608,12 @@ on `main` is the squash (or rebase) merge of a pull request whose last commit
 a member of an admin team (the `--admin-groups` that are `<org>:<team>`)
 other than the requester approved, and it names the service's current team,
 asked after the service was made; forge-api checks that on GitHub, so the
-file alone is not enough and forge-api never writes there. Then the team may approve its own runs. `forge approval exception
+file alone is not enough and forge-api never writes there. Then the team may approve its own runs, and its pull requests to `main` need no approving
+review (they still need a pull request and its checks). Any other service
+whose repository Forge protects may have an exception too, for its pull
+requests alone: a team of one cannot approve its own pull request on GitHub,
+so without one it can never merge. The dashboard asks for and revokes it in
+the service's settings. `forge approval exception
 list` shows each and whether it holds; `revoke` opens the pull request that
 removes it. See
 `docs/specs/2026-11-03-phase-12-infrastructure-repos-design.md`.

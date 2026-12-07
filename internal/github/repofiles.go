@@ -38,6 +38,29 @@ func (r *RepoFiles) Read(ctx context.Context, path, ref string) ([]byte, error) 
 	return r.Client.FileAt(ctx, r.Owner, r.Name, path, ref)
 }
 
+// List returns the names of the files directly in dir on the branch, in
+// one call. A missing dir has none.
+func (r *RepoFiles) List(ctx context.Context, dir string) ([]string, error) {
+	var entries []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	p := repoPath(r.Owner, r.Name) + "/contents/" + escapeRef(dir) + "?ref=" + url.QueryEscape(r.Branch)
+	if err := r.Client.doJSON(ctx, http.MethodGet, p, nil, &entries); errors.Is(err, ErrNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if e.Type == "file" {
+			names = append(names, e.Name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
 // Head returns the branch's commit and that commit's tree.
 func (r *RepoFiles) Head(ctx context.Context) (string, string, error) {
 	var ref struct {

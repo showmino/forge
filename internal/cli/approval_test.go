@@ -48,8 +48,12 @@ func serveApprovalsWith(t *testing.T, h *harness, ex *server.ExceptionOptions) {
 	st := store.NewMemory()
 	ctx := context.Background()
 	if err := st.Write(ctx, func(tx store.Tx) error {
-		return tx.Put(ctx, &forgev1.Service{Name: "services/infra-net", OwnerTeam: "billing", RepoUrl: "https://github.com/showmino/infra-net",
-			Infrastructure: &forgev1.InfrastructureRepo{Tool: "opentofu", Target: "azure", Environments: []string{"production"}}}, 1)
+		if err := tx.Put(ctx, &forgev1.Service{Name: "services/infra-net", OwnerTeam: "billing", RepoUrl: "https://github.com/showmino/infra-net",
+			Infrastructure: &forgev1.InfrastructureRepo{Tool: "opentofu", Target: "azure", Environments: []string{"production"}}}, 1); err != nil {
+			return err
+		}
+		// An app of the same team: its exception only waives its review.
+		return tx.Put(ctx, &forgev1.Service{Name: "services/billing-web", OwnerTeam: "billing", RepoUrl: "https://github.com/showmino/billing-web"}, 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +171,15 @@ func TestApprovalExceptionCommands(t *testing.T) {
 	r = h.run("service", "get", "infra-net")
 	if r.code != 0 || !strings.Contains(r.out, "the team approves its own runs (granted by dee)") {
 		t.Errorf("service get: %s", r)
+	}
+	// An app's says what it waives: the review of its pull requests.
+	if r = h.run("service", "get", "billing-web"); r.code != 0 || !strings.Contains(r.out, "none: pull requests need an approving review by someone else of the team") {
+		t.Errorf("service get of an app without one: %s", r)
+	}
+	repo.Push("exceptions/billing-web.yaml", []byte("service: billing-web\nteam: billing\nreason: I am alone\nrequestedBy: cy\nrequestedAt: "+
+		time.Now().UTC().Format(time.RFC3339)+"\n"), "Merge pull request #7")
+	if r = h.run("service", "get", "billing-web"); r.code != 0 || !strings.Contains(r.out, "the team merges its own pull requests (granted by dee)") {
+		t.Errorf("service get of an app with one: %s", r)
 	}
 	// With it, the one who started the run approves it.
 	h.env["FORGE_TOKEN"] = "t-ci"
